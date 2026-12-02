@@ -6,7 +6,7 @@
 /* Prefijo propio: la v1 vive en el mismo dominio de GitHub y esta app
    no debe tocar nunca su cache. */
 const PREFIX = "hrs17-app-";
-const VERSION = PREFIX + "5";   /* súbelo en cada entrega: 2, 3, 4… */
+const VERSION = PREFIX + "6";   /* súbelo en cada entrega: 2, 3, 4… */
 
 const ASSETS = [
   "./",
