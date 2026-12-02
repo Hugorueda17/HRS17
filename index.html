@@ -734,6 +734,38 @@ input[type="time"].input::-webkit-date-and-time-value{text-align:left}
 .dur-row span{color:var(--muted);font-size:15px}
 
 /* ============================================================
+   HISTORIAL: CALENDARIO E INFORMES
+   ============================================================ */
+.hview{margin:12px 16px 4px}
+.rper{margin:4px 16px 0}
+.rper button{font-size:14px}
+.rnav{display:flex;align-items:center;padding:6px 12px 0}
+.rnav button{
+  width:var(--tap);height:var(--tap);
+  display:grid;place-items:center;color:var(--accent);
+}
+.rnav button svg{width:9px;height:15px;stroke-width:2.2}
+.rnav button.prev svg{transform:scaleX(-1)}
+.rnav button:disabled{color:#3A3A3D}
+.rnav-title{flex:1 1 auto;text-align:center;font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
+.rnav-title.solo{padding:10px 0}
+.rstats{margin:14px 16px 0;display:grid;grid-template-columns:1fr;gap:10px}
+.rstat{
+  display:flex;align-items:baseline;justify-content:space-between;gap:12px;
+  padding:16px;border-radius:var(--r);background:var(--surface);
+}
+.rstat span{color:var(--muted);font-size:15px}
+.rstat b{font-size:24px;font-weight:700;letter-spacing:-.01em;font-variant-numeric:tabular-nums;text-align:right}
+.rmus{margin:0 16px;border-radius:var(--r);background:var(--surface);overflow:hidden}
+.rmus-row{
+  display:flex;align-items:baseline;justify-content:space-between;gap:12px;
+  padding:13px 16px;border-bottom:1px solid var(--border);
+  font-size:16px;
+}
+.rmus-row:last-child{border-bottom:0}
+.rmus-row b{font-weight:600;font-variant-numeric:tabular-nums}
+
+/* ============================================================
    AJUSTES
    ============================================================ */
 .settings{padding:4px 0 40px}
@@ -796,7 +828,7 @@ input[type="time"].input::-webkit-date-and-time-value{text-align:left}
    1. ALMACENAMIENTO
    ============================================================ */
 
-const APP_VERSION = "2.0";
+const APP_VERSION = "3.0";
 const STORAGE_KEY = "hugo.gym";   /* no se cambia: es donde viven tus datos */
 const SCHEMA_VERSION = 2;
 
@@ -1443,6 +1475,31 @@ function setDesc(s, type){
   return fmtNum(s.weight) + " kg × " + (s.reps || 0);
 }
 
+/* Resumen de una serie para "Ultima vez" y para la confirmacion de copiar.
+   Admite series a medio escribir y anade el RIR solo si lo hay. */
+function setSummary(s, type){
+  const has = v => v !== null && v !== undefined;
+  const parts = [];
+  if (type === "time"){
+    if (has(s.weight) && s.weight !== 0) parts.push(fmtNum(s.weight) + " kg");
+    if (has(s.durationSeconds)) parts.push(fmtClock(s.durationSeconds));
+  } else {
+    const w = !has(s.weight) ? null : (s.weight === 0 ? "Peso corporal" : fmtNum(s.weight) + " kg");
+    const r = has(s.reps) ? s.reps : null;
+    if (w !== null && r !== null) parts.push(w + " × " + r);
+    else if (w !== null) parts.push(w);
+    else if (r !== null) parts.push(r + " reps");
+  }
+  if (has(s.rir)) parts.push("RIR " + s.rir);
+  return parts.join(" · ") || "—";
+}
+
+/* ¿Hay algo escrito en la serie, contando el RIR? */
+function anyField(s){
+  const has = v => v !== null && v !== undefined;
+  return has(s.weight) || has(s.reps) || has(s.durationSeconds) || has(s.rir);
+}
+
 /* Tiempo de una serie: m:ss (o h:mm:ss si pasa de una hora). */
 function fmtClock(sec){
   if (sec === null || sec === undefined || isNaN(sec)) return "";
@@ -1574,7 +1631,7 @@ const TABS = [
   { id:"study",     label:"Estudio",    icon:"study" },
   { id:"exercises", label:"Ejercicios", icon:"exercises" },
   { id:"routines",  label:"Rutinas",    icon:"routines" },
-  { id:"calendar",  label:"Calendario", icon:"calendar" }
+  { id:"calendar",  label:"Historial",  icon:"calendar" }
 ];
 
 const ui = {
@@ -1594,6 +1651,9 @@ const ui = {
   sessionId: null,        // entrenamiento abierto a pantalla completa
   selectedDay: localDayKey(new Date().toISOString()),   // dia elegido en el calendario
   exerciseId: null,       // ejercicio abierto en detalle
+  weight: null,           // peso abierto en el detalle de un ejercicio
+  histView: "calendar",   // pestana Historial: "calendar" o "reports"
+  rep: { mode: "week", offset: 0 },   // informe: periodo y desplazamiento (0 = actual)
   setIndex: 0,            // serie que se esta viendo en la grafica
   metric: "time",         // ejercicios de tiempo: grafica de tiempo o de peso
   editId: null,           // sesion pasada que se esta editando
@@ -1610,6 +1670,7 @@ function renderTabs(){
 }
 
 function goTab(id){
+  if (id === "calendar") ui.histView = "calendar";
   ui.tab = id;
   ui.search = "";
   ui.muscle = null;
@@ -2294,7 +2355,7 @@ function renderSession(){
               (running ? 'Parar cronómetro' : 'Empezar cronómetro') + '">' +
               (running ? ICONS.stop : ICONS.stopwatch) + '</button>'
           : '') +
-        (prev ? '<button class="lastv" data-copy>Última vez: ' + esc(setDesc(prev, blockType(b))) + '</button>' : '') +
+        (prev ? '<button class="lastv" data-copy>Última vez: ' + esc(setSummary(prev, blockType(b))) + '</button>' : '') +
       '</div>';
     });
 
@@ -3232,30 +3293,7 @@ function renderExerciseDetail(){
     return html;
   }
 
-  const daysAsc = history.slice().reverse();
-  const maxSets = Math.max.apply(null, history.map(d => d.sets.length));
-  const setIndex = Math.min(ui.setIndex || 0, maxSets - 1);
-
-  if (maxSets > 1){
-    html += '<div class="chips" style="margin:4px 0 8px">' +
-      Array.from({length: maxSets}, (_,i) =>
-        '<button class="chip" data-serie="' + i + '" aria-pressed="' + (i === setIndex) + '">Serie ' + (i+1) + '</button>'
-      ).join("") + '</div>';
-  }
-  const isTime = ex.trackingType === "time";
-  const metric = isTime ? (ui.metric === "weight" ? "weight" : "time") : "weight";
-  const invert = isTime && metric === "time" && ex.timeGoal === "less";
-  if (isTime){
-    html += '<div class="chips" style="margin:' + (maxSets > 1 ? '0' : '4px') + ' 0 8px">' +
-      '<button class="chip" data-metric="time" aria-pressed="' + (metric === "time") + '">Tiempo</button>' +
-      '<button class="chip" data-metric="weight" aria-pressed="' + (metric === "weight") + '">Peso</button>' +
-    '</div>';
-  }
-  html += buildSetChart(daysAsc, setIndex, metric, invert);
-  html += '<div class="foot-note" style="text-align:left;margin-top:8px">' +
-    (metric === "time" ? 'Tiempo' : 'Peso') + ' de la serie ' + (setIndex + 1) +
-    ' en cada entrenamiento, del más antiguo al más reciente.' +
-    (invert ? ' Eje invertido: cuanto más arriba, menos tiempo, así que subir es mejorar.' : '') + '</div>';
+  html += myWeightsHtml(ex, history);
 
   html += '<div class="sec-label" style="margin:26px 2px 10px">Últimas veces</div>';
   html += history.slice(0, 3).map(hdayHtml).join("");
@@ -3485,6 +3523,271 @@ function openStudyForm(id, dayKey){
 }
 
 /* ============================================================
+   5h. MIS PESOS
+   ============================================================ */
+
+/* El peso de una serie como clave: vacio y 0 son peso corporal. */
+function weightKey(w){ return (w === null || w === undefined) ? 0 : Number(w); }
+function weightLabel(w){ return w === 0 ? "Peso corporal" : fmtNum(w) + " kg"; }
+
+/* Solo cuentan las series con repeticiones (o con tiempo, en los de tiempo). */
+function measured(set, type){
+  return type === "time"
+    ? set.durationSeconds !== null && set.durationSeconds !== undefined
+    : set.reps !== null && set.reps !== undefined;
+}
+
+/* Todos los pesos usados en un ejercicio: veces (dias distintos) y ultimo dia. */
+function weightsOf(ex, history){
+  const type = ex.trackingType === "time" ? "time" : "reps";
+  const map = {};
+  history.forEach(day => {
+    const dk = localDayKey(day.date);
+    day.sets.forEach(set => {
+      if (!measured(set, type)) return;
+      const w = weightKey(set.weight);
+      if (!map[w]) map[w] = { weight: w, days: {}, last: day.date };
+      map[w].days[dk] = true;
+      if (new Date(day.date) > new Date(map[w].last)) map[w].last = day.date;
+    });
+  });
+  return Object.keys(map).map(k => map[k])
+    .map(x => ({ weight: x.weight, times: Object.keys(x.days).length, last: x.last }))
+    .sort((a,b) => b.weight - a.weight);       /* de mayor a menor; los asistidos al final */
+}
+
+function myWeightsHtml(ex, history){
+  const list = weightsOf(ex, history);
+  let h = '<div class="sec-label" style="margin:8px 2px 8px">Mis pesos</div>';
+  if (!list.length){
+    return h + '<div class="dayempty" style="margin:0 2px">Aún no hay series con ' +
+      (ex.trackingType === "time" ? 'tiempo' : 'repeticiones') + ' registradas.</div>';
+  }
+  h += '<div class="list" style="margin:0">' + list.map(x =>
+    '<button class="row" data-weight="' + x.weight + '">' +
+      '<span class="row-main">' +
+        '<span class="row-title num">' + esc(weightLabel(x.weight)) + '</span>' +
+        '<span class="row-sub num">' + x.times + (x.times === 1 ? ' vez' : ' veces') +
+          ' · último ' + shortDate(x.last) + '</span>' +
+      '</span>' +
+      '<span class="row-chevron">' + ICONS.chevron + '</span>' +
+    '</button>').join("") + '</div>';
+  return h;
+}
+
+/* Dias en los que se uso un peso, de mas nuevo a mas antiguo, con sus series. */
+function weightDays(ex, history, w){
+  const type = ex.trackingType === "time" ? "time" : "reps";
+  const byDay = {};
+  const order = [];
+  history.forEach(day => {
+    const sets = day.sets.filter(x => measured(x, type) && weightKey(x.weight) === w);
+    if (!sets.length) return;
+    const dk = localDayKey(day.date);
+    if (!byDay[dk]){
+      byDay[dk] = { date: day.date, routines: [], notes: [], sets: [] };
+      order.push(dk);
+    }
+    const d = byDay[dk];
+    d.sets = sets.concat(d.sets);                 /* history va de nuevo a antiguo */
+    if (new Date(day.date) < new Date(d.date)) d.date = day.date;
+    if (day.routine && d.routines.indexOf(day.routine) < 0) d.routines.unshift(day.routine);
+    if (day.notes && day.notes.trim()) d.notes.unshift(day.notes.trim());
+  });
+  return order.map(k => byDay[k]);
+}
+
+/* Linea con la mejor serie de cada dia con ese peso. */
+function buildWeightChart(days, type, goal){
+  const better = (a,b) => type === "time" && goal === "less" ? Math.min(a,b) : Math.max(a,b);
+  const pts = days.slice().reverse().map(d => ({
+    date: d.date,
+    v: d.sets.reduce((best, x) => {
+      const val = type === "time" ? x.durationSeconds : x.reps;
+      return best === null ? val : better(best, val);
+    }, null)
+  }));
+  const invert = type === "time" && goal === "less";
+  const label = v => type === "time" ? fmtClock(v) : v + (v === 1 ? " rep" : " reps");
+
+  const values = pts.map(p => p.v);
+  let min = Math.min.apply(null, values), max = Math.max.apply(null, values);
+  const hi = max, lo = min;
+  if (min === max){ min -= 2.5; max += 2.5; }
+  const pad = (max - min) * 0.18;
+  min -= pad; max += pad;
+
+  const W = 340, H = 180, L = 52, R = 18, T = 16, B = 26;
+  const x = i => pts.length === 1 ? L + (W - L - R) / 2 : L + (i * (W - L - R)) / (pts.length - 1);
+  const y = v => T + (H - T - B) * (invert ? (v - min) / (max - min) : 1 - (v - min) / (max - min));
+
+  let svg = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">';
+  [hi, lo].forEach((v,i) => {
+    if (i === 1 && hi === lo) return;
+    svg += '<line x1="' + L + '" y1="' + y(v).toFixed(1) + '" x2="' + (W-R) + '" y2="' + y(v).toFixed(1) +
+      '" stroke="#2A2A2D" stroke-width="1"/>' +
+      '<text x="' + (L-8) + '" y="' + (y(v)+4).toFixed(1) + '" text-anchor="end" fill="#8A8A8E" font-size="11">' +
+      label(v) + '</text>';
+  });
+  if (pts.length > 1){
+    svg += '<polyline fill="none" stroke="#5AA0FF" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="' +
+      pts.map((p,i) => x(i).toFixed(1) + "," + y(p.v).toFixed(1)).join(" ") + '"/>';
+  } else {
+    svg += '<circle cx="' + x(0).toFixed(1) + '" cy="' + y(pts[0].v).toFixed(1) + '" r="3.6" fill="#5AA0FF"/>';
+  }
+  svg += '<text x="' + L + '" y="' + (H-7) + '" fill="#8A8A8E" font-size="11">' + shortDate(pts[0].date) + '</text>';
+  if (pts.length > 1){
+    svg += '<text x="' + (W-R) + '" y="' + (H-7) + '" text-anchor="end" fill="#8A8A8E" font-size="11">' +
+      shortDate(pts[pts.length-1].date) + '</text>';
+  }
+  return svg + '</svg>';
+}
+
+function renderWeightDetail(){
+  const ex = Exercises.byId(ui.exerciseId);
+  if (!ex) return "";
+  const type = ex.trackingType === "time" ? "time" : "reps";
+  const days = weightDays(ex, exerciseHistory(ex.id), ui.weight);
+  if (!days.length) return '<div class="empty" style="margin:48px 32px">Ya no hay series con este peso.</div>';
+
+  let h = '<div class="detail">' +
+    '<div class="dstats">' + days.length + (days.length === 1 ? ' vez' : ' veces') +
+      ' · desde el ' + shortDate(days[days.length-1].date) + '</div>' +
+    buildWeightChart(days, type, ex.timeGoal) +
+    '<div class="foot-note" style="text-align:left;margin-top:8px">' +
+      (type === "time" ? 'Mejor tiempo' : 'Repeticiones de la mejor serie') +
+      ' de cada día con este peso, del más antiguo al más reciente.' +
+      (type === "time" && ex.timeGoal === "less" ? ' Eje invertido: cuanto más arriba, menos tiempo, así que subir es mejorar.' : '') +
+    '</div>' +
+    '<div class="sec-label" style="margin:26px 2px 10px">Días con este peso</div>';
+
+  h += days.map(d =>
+    '<div class="hday">' +
+      '<div class="hday-top">' +
+        '<span class="hday-date">' + shortDate(d.date) + '</span>' +
+        '<span class="hday-routine">' + esc(d.routines.join(" · ")) + '</span>' +
+      '</div>' +
+      '<div class="hday-sets">' + d.sets.map(x =>
+        '<span class="hset">' +
+          (type === "time" ? fmtClock(x.durationSeconds) : x.reps + (x.reps === 1 ? ' rep' : ' reps')) +
+          (x.rir === null || x.rir === undefined ? '' : ' <span style="opacity:.6">RIR ' + x.rir + '</span>') +
+        '</span>').join("") + '</div>' +
+      d.notes.map(n => '<div class="hnote-text">' + esc(n) + '</div>').join("") +
+    '</div>').join("");
+
+  return h + '</div>';
+}
+
+/* ============================================================
+   5i. INFORMES
+   ============================================================ */
+
+function renderHistoryTab(){
+  const sel = ui.histView === "reports" ? "reports" : "calendar";
+  return '<div class="seg hview">' +
+      '<button type="button" data-hview="calendar" aria-pressed="' + (sel === "calendar") + '">Calendario</button>' +
+      '<button type="button" data-hview="reports" aria-pressed="' + (sel === "reports") + '">Informes</button>' +
+    '</div>' +
+    (sel === "reports" ? renderReports() : renderCalendar());
+}
+
+/* Inicio y fin (sin incluir) del periodo, en hora local. */
+function reportRange(mode, offset){
+  const now = new Date();
+  if (mode === "week"){
+    const a = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    a.setDate(a.getDate() - ((a.getDay() + 6) % 7) + offset * 7);   /* lunes */
+    const b = new Date(a); b.setDate(b.getDate() + 7);
+    return { from: a, to: b };
+  }
+  if (mode === "month"){
+    return { from: new Date(now.getFullYear(), now.getMonth() + offset, 1),
+             to:   new Date(now.getFullYear(), now.getMonth() + offset + 1, 1) };
+  }
+  if (mode === "year"){
+    return { from: new Date(now.getFullYear() + offset, 0, 1),
+             to:   new Date(now.getFullYear() + offset + 1, 0, 1) };
+  }
+  return { from: null, to: null };                                  /* total */
+}
+
+function reportTitle(mode, r){
+  const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
+  if (mode === "week"){
+    const a = r.from, b = new Date(r.to); b.setDate(b.getDate() - 1);
+    const mon = d => MONTHS[d.getMonth()].slice(0,3);
+    const yr = b.getFullYear() !== new Date().getFullYear() ? ' ' + b.getFullYear() : '';
+    return a.getMonth() === b.getMonth()
+      ? 'Semana del ' + a.getDate() + ' al ' + b.getDate() + ' ' + mon(b) + yr
+      : 'Semana del ' + a.getDate() + ' ' + mon(a) + ' al ' + b.getDate() + ' ' + mon(b) + yr;
+  }
+  if (mode === "month") return cap(MONTHS[r.from.getMonth()]) + ' ' + r.from.getFullYear();
+  if (mode === "year") return String(r.from.getFullYear());
+  return 'Total';
+}
+
+/* Cada sesion cuenta para el dia en que empezo. */
+function inRange(iso, r){
+  if (!r.from) return true;
+  const t = new Date(iso);
+  return t >= r.from && t < r.to;
+}
+
+function reportData(r){
+  const workouts = Store.data.sessions.filter(x => inRange(x.startedAt, r));
+  const study = Store.data.studySessions.filter(x => inRange(x.startedAt, r));
+  const muscles = {};
+  let sets = 0;
+  workouts.forEach(w => (w.exercises || []).forEach(b => {
+    const n = completedSets(b).length;
+    if (!n) return;
+    sets += n;
+    const m = b.muscleSnapshot || "Sin músculo";        /* el musculo de ese dia, no el actual */
+    muscles[m] = (muscles[m] || 0) + n;
+  }));
+  return {
+    trainSecs: workouts.reduce((n,x) => n + (x.durationSeconds || 0), 0),
+    studySecs: study.reduce((n,x) => n + (x.durationSeconds || 0), 0),
+    sets: sets,
+    muscles: Object.keys(muscles).map(k => ({ name: k, n: muscles[k] }))
+      .sort((a,b) => b.n - a.n || a.name.localeCompare(b.name, "es"))
+  };
+}
+
+function renderReports(){
+  const mode = ui.rep.mode, off = ui.rep.offset;
+  const r = reportRange(mode, off);
+  const per = [["week","Semana"],["month","Mes"],["year","Año"],["total","Total"]];
+
+  let h = '<div class="seg rper">' + per.map(p =>
+      '<button type="button" data-rper="' + p[0] + '" aria-pressed="' + (mode === p[0]) + '">' + p[1] + '</button>'
+    ).join("") + '</div>';
+
+  h += mode === "total"
+    ? '<div class="rnav"><span class="rnav-title solo">Total</span></div>'
+    : '<div class="rnav">' +
+        '<button class="prev" data-rmove="-1" aria-label="Periodo anterior">' + ICONS.chevron + '</button>' +
+        '<span class="rnav-title">' + esc(reportTitle(mode, r)) + '</span>' +
+        '<button data-rmove="1" aria-label="Periodo siguiente"' + (off >= 0 ? ' disabled' : '') + '>' + ICONS.chevron + '</button>' +
+      '</div>';
+
+  const d = reportData(r);
+  h += '<div class="rstats">' +
+    '<div class="rstat"><span>Horas de estudio</span><b>' + fmtHM(d.studySecs) + '</b></div>' +
+    '<div class="rstat"><span>Horas de entrenamiento</span><b>' + fmtHM(d.trainSecs) + '</b></div>' +
+    '<div class="rstat"><span>Series totales</span><b>' + d.sets + '</b></div>' +
+  '</div>';
+
+  h += '<div class="sec-label" style="margin:24px 18px 8px">Series por grupo muscular</div>';
+  h += d.muscles.length
+    ? '<div class="rmus">' + d.muscles.map(m =>
+        '<div class="rmus-row"><span>' + esc(m.name) + '</span><b>' + m.n + '</b></div>').join("") + '</div>'
+    : '<div class="dayempty">Sin series este periodo.</div>';
+
+  return h + '<div style="height:28px"></div>';
+}
+
+/* ============================================================
    5g. HISTORIALES COMPLETOS
    ============================================================ */
 
@@ -3666,6 +3969,19 @@ function render(){
     return;
   }
 
+  /* Un peso concreto de un ejercicio */
+  if (ui.screen === "weight"){
+    const ex = Exercises.byId(ui.exerciseId);
+    if (!ex){ ui.screen = null; render(); return; }
+    title.textContent = ex.name + " · " + weightLabel(ui.weight);
+    title.style.fontSize = "18px";
+    back.hidden = false;
+    settings.hidden = true;
+    tabbar.hidden = true;
+    view.innerHTML = renderWeightDetail();
+    return;
+  }
+
   /* Historiales completos */
   if (ui.screen === "trainAll" || ui.screen === "studyAll" || ui.screen === "exerciseHistory"){
     const ex = ui.screen === "exerciseHistory" ? Exercises.byId(ui.exerciseId) : null;
@@ -3753,7 +4069,7 @@ function render(){
   else if (ui.tab === "routines")  view.innerHTML = renderRoutines();
   else if (ui.tab === "train")     view.innerHTML = renderTrain();
   else if (ui.tab === "study")     view.innerHTML = renderStudy();
-  else                             view.innerHTML = renderCalendar();
+  else                             view.innerHTML = renderHistoryTab();
 
   if (Active.get() || Study.active()) startTicker();
   renderTabs();
@@ -3787,17 +4103,33 @@ document.getElementById("view").addEventListener("click", async ev => {
       const last = Sessions.lastTime(ref.block.exerciseId, occurrence);
       const prev = last && last.sets[+row.dataset.s];
       if (!prev) return;
-      ref.set.weight = prev.weight;
-      row.querySelector('[data-f="weight"]').value = fmtNum(prev.weight);
-      if (blockType(ref.block) === "time"){
-        if (ref.set.timerStartedAt) return;
-        ref.set.durationSeconds = prev.durationSeconds === undefined ? null : prev.durationSeconds;
-        row.querySelector('[data-f="time"]').value = fmtClock(prev.durationSeconds);
-      } else {
-        ref.set.reps = prev.reps;
-        row.querySelector('[data-f="reps"]').value = prev.reps === null ? "" : prev.reps;
+      const type = blockType(ref.block);
+      if (type === "time" && ref.set.timerStartedAt) return;   /* con el cronometro en marcha no se copia */
+
+      /* Si ya hay algo escrito, nada cambia hasta que lo confirmes. */
+      if (anyField(ref.set)){
+        const ok = await confirmAction({
+          title: "¿Sustituir " + setSummary(ref.set, type) + " por " + setSummary(prev, type) + "?",
+          okText: "Sustituir"
+        });
+        if (!ok) return;
       }
-      row.classList.toggle("filled", hasData(ref.set));
+
+      const nv = v => (v === undefined ? null : v);
+      ref.set.weight = nv(prev.weight);
+      if (type === "time") ref.set.durationSeconds = nv(prev.durationSeconds);
+      else ref.set.reps = nv(prev.reps);
+      ref.set.rir = nv(prev.rir);
+
+      /* La fila se busca de nuevo: durante la confirmacion pudo repintarse. */
+      const live = document.querySelector('.set[data-b="' + row.dataset.b + '"][data-s="' + row.dataset.s + '"]');
+      if (live){
+        live.querySelector('[data-f="weight"]').value = fmtNum(ref.set.weight);
+        if (type === "time") live.querySelector('[data-f="time"]').value = fmtClock(ref.set.durationSeconds);
+        else live.querySelector('[data-f="reps"]').value = ref.set.reps === null ? "" : ref.set.reps;
+        live.querySelector('[data-f="rir"]').value = ref.set.rir === null ? "" : ref.set.rir;
+        live.classList.toggle("filled", hasData(ref.set));
+      }
       saveNow();
       return;
     }
@@ -3860,7 +4192,7 @@ document.getElementById("view").addEventListener("click", async ev => {
     }
     return;
   }
-  if (ui.screen === "exerciseHistory") return;
+  if (ui.screen === "exerciseHistory" || ui.screen === "weight") return;
 
   /* --- Una sesion de estudio guardada --- */
   if (ui.screen === "studyView"){
@@ -3914,10 +4246,14 @@ document.getElementById("view").addEventListener("click", async ev => {
 
   /* --- Detalle de ejercicio --- */
   if (ui.screen === "exercise"){
-    const serie = ev.target.closest("[data-serie]");
-    if (serie){ ui.setIndex = +serie.dataset.serie; render(); return; }
-    const met = ev.target.closest("[data-metric]");
-    if (met){ ui.metric = met.dataset.metric; render(); return; }
+    const wb = ev.target.closest("[data-weight]");
+    if (wb){
+      ui.weight = Number(wb.dataset.weight);
+      ui.screen = "weight";
+      render();
+      document.getElementById("view").scrollTop = 0;
+      return;
+    }
     if (ev.target.closest('[data-openhist="exercise"]')){
       ui.screen = "exerciseHistory";
       render();
@@ -4140,6 +4476,17 @@ document.getElementById("view").addEventListener("click", async ev => {
   const rrow = ev.target.closest("[data-routine]");
   if (rrow){ openRoutineEditor(rrow.dataset.routine); return; }
 
+  const hv = ev.target.closest("[data-hview]");
+  if (hv){ ui.histView = hv.dataset.hview; render(); return; }
+  const rp = ev.target.closest("[data-rper]");
+  if (rp){ ui.rep = { mode: rp.dataset.rper, offset: 0 }; render(); return; }
+  const rm = ev.target.closest("[data-rmove]");
+  if (rm){
+    ui.rep.offset = Math.min(0, ui.rep.offset + Number(rm.dataset.rmove));   /* nunca mas alla del actual */
+    render();
+    return;
+  }
+
   const month = ev.target.closest("[data-month]");
   if (month){
     const delta = +month.dataset.month;
@@ -4256,7 +4603,7 @@ document.getElementById("btn-back").addEventListener("click", () => {
     render();
     return;
   }
-  if (ui.screen === "exerciseHistory"){
+  if (ui.screen === "exerciseHistory" || ui.screen === "weight"){
     ui.screen = "exercise";
     render();
     return;
